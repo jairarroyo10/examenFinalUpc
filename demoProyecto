@@ -1,0 +1,334 @@
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import List, Optional
+
+# ===== Dominio =====
+
+class Estado(Enum):
+    BORRADOR = "BORRADOR"
+    PENDIENTE = "PENDIENTE"
+    APROBADA = "APROBADA"
+    RECHAZADA = "RECHAZADA"
+
+@dataclass
+class CuentaBancaria:
+    alias: str
+    banco: str
+    numero: str
+    es_principal: bool = True
+
+@dataclass
+class Solicitante:
+    id: int
+    nombre: str
+    correo: str
+    cuentas: List[CuentaBancaria]
+    def cuenta_prioritaria(self) -> Optional[CuentaBancaria]:
+        return next((c for c in self.cuentas if c.es_principal), self.cuentas[0] if self.cuentas else None)
+
+@dataclass
+class Gasto:
+    id: int
+    tipo_nomina: str
+    descripcion: str
+    monto: float
+    operacion: str
+
+@dataclass
+class Solicitud:
+    id: int
+    solicitante: Solicitante
+    cuenta: CuentaBancaria
+    tipo_nomina: str
+    operaciones: List[str]
+    gastos: List[Gasto] = field(default_factory=list)
+    estado: Estado = Estado.BORRADOR
+    historial: List[str] = field(default_factory=list)
+
+    def total(self) -> float:
+        return round(sum(g.monto for g in self.gastos), 2)
+
+    def add_gastos(self, nuevos: List[Gasto]):
+        ids_exist = {g.id for g in self.gastos}
+        for g in nuevos:
+            if g.monto > 0 and g.id not in ids_exist:
+                self.gastos.append(g)
+                self.historial.append(f"Gasto agregado: {g.operacion} | {g.descripcion} | S/ {g.monto}")
+                ids_exist.add(g.id)
+
+    def enviar(self):
+        if not self.gastos:
+            raise ValueError("No se puede enviar sin gastos.")
+        if self.total() <= 0:
+            raise ValueError("El total debe ser mayor que cero.")
+        if self.estado != Estado.BORRADOR:
+            raise ValueError("Solo BORRADOR puede enviarse.")
+        self.estado = Estado.PENDIENTE
+        self.historial.append("Solicitud enviada (PENDIENTE)")
+
+    def aprobar(self, comentario: str = ""):
+        if self.estado != Estado.PENDIENTE:
+            raise ValueError("Solo PENDIENTE puede aprobarse.")
+        self.estado = Estado.APROBADA
+        self.historial.append("Solicitud aprobada" + (f" - {comentario}" if comentario else ""))
+
+# ===== Datos en duro =====
+
+def seed():
+    solicitantes = [
+        Solicitante(
+            id=1, nombre="Ana Torres", correo="ana@empresa.com",
+            cuentas=[
+                CuentaBancaria(alias="Principal", banco="BCP", numero="001-123", es_principal=True),
+                CuentaBancaria(alias="Secundaria", banco="BBVA", numero="002-456", es_principal=False),
+            ]
+        ),
+        Solicitante(
+            id=2, nombre="Luis Vega", correo="luis@empresa.com",
+            cuentas=[CuentaBancaria(alias="Main", banco="Interbank", numero="003-789", es_principal=True)]
+        ),
+    ]
+
+    tipos_nomina = ["Transporte", "Alimentación", "Materiales"]
+
+    gastos_catalogo = [
+        Gasto(1, "Transporte",   "Movilidad planta A",        120.0, "OP-1001"),
+        Gasto(2, "Alimentación", "Viáticos turno noche",      200.0, "OP-1001"),
+        Gasto(3, "Materiales",   "Insumos urgentes",          350.0, "OP-1002"),
+        Gasto(4, "Transporte",   "Delivery de repuestos",      90.0, "OP-1003"),
+        Gasto(5, "Transporte",   "Caso monto cero (ignorar)",   0.0, "OP-1003"),
+        Gasto(6, "Alimentación", "Almuerzos equipo",          150.0, "OP-2001"),
+        Gasto(7, "Materiales",   "Compra herramientas",       280.0, "OP-2002"),
+    ]
+
+    return solicitantes, tipos_nomina, gastos_catalogo
+
+def agregar_cuenta_bancaria(solicitantes: List[Solicitante]):
+    # Elegir solicitante
+    idx_sol = elegir_de_lista("Solicitantes (para agregar cuenta)", [f"{s.nombre} ({s.correo})" for s in solicitantes])
+    solicitante = solicitantes[idx_sol]
+
+    print("\n== Nueva Cuenta Bancaria ==")
+    alias = input("Alias (único por solicitante): ").strip()
+    banco = input("Banco: ").strip()
+    numero = input("Número de cuenta: ").strip()
+    tipo = input("Tipo (Ahorros/Corriente/etc.): ").strip()
+    es_princ = input("¿Marcar como PRINCIPAL? (s/n): ").strip().lower() == "s"
+
+    # Validaciones básicas
+    if not alias or not banco or not numero or not tipo:
+        print(" Todos los campos son obligatorios.")
+        return
+
+    # Alias único por solicitante
+    if any(c.alias.lower() == alias.lower() for c in solicitante.cuentas):
+        print(" Ya existe una cuenta con ese alias para este solicitante.")
+        return
+
+    # Si es principal, desmarcamos las demás
+    if es_princ:
+        for c in solicitante.cuentas:
+            c.es_principal = False
+
+    nueva = CuentaBancaria(alias=alias, banco=banco, numero=numero, es_principal=es_princ)
+    solicitante.cuentas.append(nueva)
+    print(f" Cuenta agregada a {solicitante.nombre}: {alias} - {banco} {numero}" + (" [PRINCIPAL]" if es_princ else ""))
+# ===== Utilidades de impresión =====
+
+def print_solicitantes(solicitantes: List[Solicitante]):
+    print("\n== Solicitantes ==")
+    for s in solicitantes:
+        print(f"[{s.id}] {s.nombre} ({s.correo})")
+        for i, c in enumerate(s.cuentas, start=1):
+            mark = " [PRIORITARIA]" if c.es_principal else ""
+            print(f"    ({i}) {c.alias} - {c.banco} {c.numero}{mark}")
+
+def print_tipos_nomina(tipos: List[str]):
+    print("\n== Tipos de Nómina ==")
+    for i, t in enumerate(tipos, start=1):
+        print(f"({i}) {t}")
+
+def print_gastos(gastos: List[Gasto], filtro_tipo: Optional[str] = None):
+    print("\n== Gastos ==" + (f" (filtro: {filtro_tipo})" if filtro_tipo else ""))
+    count = 0
+    for g in gastos:
+        if filtro_tipo and g.tipo_nomina != filtro_tipo:
+            continue
+        if g.monto <= 0:
+            continue
+        print(f"({g.id}) {g.operacion} | {g.tipo_nomina} | {g.descripcion} | S/ {g.monto}")
+        count += 1
+    if count == 0:
+        print("No hay gastos para mostrar con ese filtro.")
+
+def elegir_de_lista(titulo: str, items: List[str]) -> int:
+    print(f"\n== {titulo} ==")
+    for i, txt in enumerate(items, start=1):
+        print(f"({i}) {txt}")
+    while True:
+        val = input("Seleccione opción: ").strip()
+        if val.isdigit():
+            idx = int(val) - 1
+            if 0 <= idx < len(items):
+                return idx
+        print("Opción inválida. Intente de nuevo.")
+
+def buscar_gastos(gastos_catalogo: List[Gasto], tipo_nomina: str, operaciones: List[str]) -> List[Gasto]:
+    ops = {o.strip() for o in operaciones if o.strip()}
+    return [g for g in gastos_catalogo if g.tipo_nomina == tipo_nomina and g.operacion in ops and g.monto > 0]
+
+def imprimir_solicitud(s: Optional[Solicitud]):
+    if not s:
+        print("\n(No hay solicitud creada aún)")
+        return
+    estado_emoji = {"BORRADOR":"🟡","PENDIENTE":"🟠","APROBADA":"🟢","RECHAZADA":"🔴"}[s.estado.value]
+    print(f"\n== Solicitud ID {s.id} {estado_emoji} ==")
+    print(f"Solicitante : {s.solicitante.nombre} <{s.solicitante.correo}>")
+    print(f"Cuenta      : {s.cuenta.alias} - {s.cuenta.banco} {s.cuenta.numero}")
+    print(f"Tipo Nómina : {s.tipo_nomina}")
+    print(f"Operaciones : {', '.join(s.operaciones) if s.operaciones else '-'}")
+    print(f"Gastos      : {len(s.gastos)} | Total: S/ {s.total()}")
+    for g in s.gastos:
+        print(f"  - ({g.id}) {g.operacion} | {g.tipo_nomina} | {g.descripcion} | S/ {g.monto}")
+
+def imprimir_historial(s: Optional[Solicitud]):
+    if not s:
+        print("\n(No hay solicitud creada)")
+        return
+    print(f"\n== Historial Solicitud {s.id} ==")
+    if not s.historial:
+        print("(Sin eventos)")
+    for h in s.historial:
+        print(" -", h)
+
+# ===== App de consola =====
+
+def main():
+    solicitantes, tipos_nomina, gastos_catalogo = seed()
+    solicitud: Optional[Solicitud] = None
+    next_id = 1
+
+    while True:
+        print("\n--- MENU FxR ---")
+        print("1) Ver solicitantes")
+        print("2) Ver tipos de nómina")
+        print("3) Ver gastos (todos)")
+        print("4) Ver gastos por tipo de nómina")
+        print("5) Crear solicitud (combo solicitante, cuenta, tipo y operaciones)")
+        print("6) Enviar solicitud")
+        print("7) Aprobar solicitud")
+        print("8) Ver solicitud actual")
+        print("9) Ver historial de la solicitud")
+        print("10) Agregar cuenta bancaria a un solicitante")
+        print("0) Salir")
+        op = input("Opción: ").strip()
+
+        try:
+            if op == "1":
+                print_solicitantes(solicitantes)
+
+            elif op == "2":
+                print_tipos_nomina(tipos_nomina)
+
+            elif op == "3":
+                print_gastos(gastos_catalogo)
+
+            elif op == "4":
+                print_tipos_nomina(tipos_nomina)
+                idx = elegir_de_lista("Tipo de Nómina", tipos_nomina)
+                print_gastos(gastos_catalogo, filtro_tipo=tipos_nomina[idx])
+
+            elif op == "5":
+                # Combo Solicitante
+                idx_sol = elegir_de_lista("Solicitantes", [f"{s.nombre} ({s.correo})" for s in solicitantes])
+                solicitante = solicitantes[idx_sol]
+
+                # Combo Cuenta
+                idx_cta = elegir_de_lista(
+                    "Cuentas del Solicitante",
+                    [f"{c.alias} - {c.banco} {c.numero}" + (" [PRIORITARIA]" if c.es_principal else "")
+                     for c in solicitante.cuentas]
+                )
+                cuenta = solicitante.cuentas[idx_cta]
+
+                # Combo Tipo Nómina
+                idx_tipo = elegir_de_lista("Tipos de Nómina", tipos_nomina)
+                tipo_nomina = tipos_nomina[idx_tipo]
+
+                # Operaciones
+                operaciones_str = input("Ingrese operaciones (coma, ej: OP-1001,OP-2001): ").strip()
+                operaciones = [o.strip() for o in operaciones_str.split(",") if o.strip()]
+                if not operaciones:
+                    print("Debe ingresar operaciones.")
+                    continue
+
+                # Crear solicitud
+                solicitud = Solicitud(
+                    id=next_id,
+                    solicitante=solicitante,
+                    cuenta=cuenta,
+                    tipo_nomina=tipo_nomina,
+                    operaciones=operaciones
+                )
+                next_id += 1
+                solicitud.historial.append(
+                    f"Solicitud creada (BORRADOR) tipo_nomina={tipo_nomina}, ops={', '.join(operaciones)}"
+                )
+
+                # Buscar y agregar gastos
+                encontrados = buscar_gastos(gastos_catalogo, tipo_nomina, operaciones)
+                if not encontrados:
+                    print("\nNo se encontraron gastos para ese contexto y operaciones.")
+                else:
+                    print("\n== Resultados encontrados ==")
+                    for g in encontrados:
+                        print(f"({g.id}) {g.operacion} | {g.tipo_nomina} | {g.descripcion} | S/ {g.monto}")
+                    modo = input("\nAgregar (T)odos o (S)eleccionar IDs? [T/S]: ").strip().upper()
+                    if modo == "S":
+                        ids = input("IDs a agregar (coma): ").strip()
+                        try:
+                            ids_sel = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+                            seleccion = [g for g in encontrados if g.id in ids_sel]
+                        except:
+                            seleccion = []
+                    else:
+                        seleccion = encontrados
+                    solicitud.add_gastos(seleccion)
+
+                imprimir_solicitud(solicitud)
+
+            elif op == "6":
+                if not solicitud:
+                    print("Primero cree una solicitud.")
+                    continue
+                solicitud.enviar()
+                print("Enviada → Estado PENDIENTE")
+
+            elif op == "7":
+                if not solicitud:
+                    print("Primero cree una solicitud.")
+                    continue
+                solicitud.aprobar("Aprobada en demo")
+                print("Aprobada")
+
+            elif op == "8":
+                imprimir_solicitud(solicitud)
+
+            elif op == "9":
+                imprimir_historial(solicitud)
+
+            elif op == "10":
+                agregar_cuenta_bancaria(solicitantes)
+
+            elif op == "0":
+                print("Fin de la demo. ¡Éxitos!")
+                break
+
+            else:
+                print("Opción inválida.")
+
+        except Exception as e:
+            print("⚠️ Error:", e)
+
+if __name__ == "__main__":
+    main()
